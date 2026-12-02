@@ -4,6 +4,7 @@ const {
   createSeats,
   getSeatsByEvent,
   lockSeat,
+  unlockSeat,
   verifySeats
 } = require("../controllers/seat.controller");
 
@@ -87,6 +88,8 @@ router.post(
   protect,
   lockSeat
 );
+
+router.delete("/:seatId/lock", protect, unlockSeat);
 
 /**
  * @swagger

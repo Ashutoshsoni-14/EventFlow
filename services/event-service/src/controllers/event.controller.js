@@ -9,7 +9,8 @@ const createEvent = async (req, res) => {
       city,
       date,
       startTime,
-      totalSeats
+      totalSeats,
+      ticketPrice,
     } = req.body;
 
     if (
@@ -19,10 +20,15 @@ const createEvent = async (req, res) => {
       !city ||
       !date ||
       !startTime ||
-      !totalSeats
+      !totalSeats ||
+      ticketPrice === undefined ||
+      ticketPrice === null ||
+      !Number.isFinite(Number(ticketPrice)) ||
+      Number(ticketPrice) < 0
     ) {
       return res.status(400).json({
-        message: "All event fields are required"
+        message:
+          "All event fields are required and ticketPrice must be a non-negative number",
       });
     }
 
@@ -34,18 +40,19 @@ const createEvent = async (req, res) => {
       date,
       startTime,
       totalSeats,
-      createdBy: req.user.userId
+      ticketPrice,
+      createdBy: req.user.userId,
     });
 
     res.status(201).json({
       message: "Event created successfully",
-      event
+      event,
     });
   } catch (error) {
     console.error("Create event error:", error);
 
     res.status(500).json({
-      message: "Internal server error"
+      message: "Internal server error",
     });
   }
 };
@@ -56,13 +63,13 @@ const getEvents = async (req, res) => {
 
     res.status(200).json({
       count: events.length,
-      events
+      events,
     });
   } catch (error) {
     console.error("Get events error:", error);
 
     res.status(500).json({
-      message: "Internal server error"
+      message: "Internal server error",
     });
   }
 };
@@ -73,16 +80,16 @@ const getEventById = async (req, res) => {
 
     if (!event) {
       return res.status(404).json({
-        message: "Event not found"
+        message: "Event not found",
       });
     }
 
     res.status(200).json({
-      event
+      event,
     });
   } catch (error) {
     res.status(500).json({
-      message: "Internal server error"
+      message: "Internal server error",
     });
   }
 };
@@ -93,7 +100,7 @@ const updateEvent = async (req, res) => {
 
     if (!event) {
       return res.status(404).json({
-        message: "Event not found"
+        message: "Event not found",
       });
     }
 
@@ -102,19 +109,19 @@ const updateEvent = async (req, res) => {
       req.body,
       {
         new: true,
-        runValidators: true
-      }
+        runValidators: true,
+      },
     );
 
     res.status(200).json({
       message: "Event updated successfully",
-      event: updatedEvent
+      event: updatedEvent,
     });
   } catch (error) {
     console.error("Update event error:", error);
 
     res.status(500).json({
-      message: "Internal server error"
+      message: "Internal server error",
     });
   }
 };
@@ -125,20 +132,20 @@ const deleteEvent = async (req, res) => {
 
     if (!event) {
       return res.status(404).json({
-        message: "Event not found"
+        message: "Event not found",
       });
     }
 
     await Event.findByIdAndDelete(req.params.id);
 
     res.status(200).json({
-      message: "Event deleted successfully"
+      message: "Event deleted successfully",
     });
   } catch (error) {
     console.error("Delete event error:", error);
 
     res.status(500).json({
-      message: "Internal server error"
+      message: "Internal server error",
     });
   }
 };
@@ -148,5 +155,5 @@ module.exports = {
   getEvents,
   getEventById,
   updateEvent,
-  deleteEvent
+  deleteEvent,
 };

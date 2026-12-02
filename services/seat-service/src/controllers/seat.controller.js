@@ -223,11 +223,56 @@ const releaseSeats = async (data) => {
   );
 };
 
+const unlockSeat = async (req, res) => {
+  try {
+    const { seatId } = req.params;
+    const userId = req.user.userId;
+
+    const seat = await Seat.findById(seatId);
+
+    if (!seat) {
+      return res.status(404).json({
+        message: "Seat not found"
+      });
+    }
+
+    if (seat.status !== "LOCKED" || seat.lockedBy !== userId) {
+      return res.status(403).json({
+        message: "You cannot release this seat"
+      });
+    }
+
+    await Seat.updateOne(
+      { _id: seatId, status: "LOCKED", lockedBy: userId },
+      {
+        $set: {
+          status: "AVAILABLE",
+          lockedBy: null,
+          lockedUntil: null
+        }
+      }
+    );
+
+    await redisClient.del(`seat-lock:${seatId}`);
+
+    res.status(200).json({
+      message: "Seat released successfully"
+    });
+  } catch (error) {
+    console.error("Unlock seat error:", error);
+
+    res.status(500).json({
+      message: "Internal server error"
+    });
+  }
+};
+
 module.exports = {
   createSeats,
   getSeatsByEvent,
   lockSeat,
   verifySeats,
   confirmSeats,
-  releaseSeats
+  releaseSeats,
+  unlockSeat
 };

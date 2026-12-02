@@ -5,48 +5,54 @@ const eventSchema = new mongoose.Schema(
     title: {
       type: String,
       required: true,
-      trim: true
+      trim: true,
     },
 
     description: {
       type: String,
-      required: true
+      required: true,
     },
 
     venue: {
       type: String,
-      required: true
+      required: true,
     },
 
     city: {
       type: String,
-      required: true
+      required: true,
     },
 
     date: {
       type: Date,
-      required: true
+      required: true,
     },
 
     startTime: {
       type: String,
-      required: true
+      required: true,
     },
 
     totalSeats: {
       type: Number,
       required: true,
-      min: 1
+      min: 1,
+    },
+
+    ticketPrice: {
+      type: Number,
+      required: true,
+      min: 0,
     },
 
     createdBy: {
       type: String,
-      required: true
-    }
+      required: true,
+    },
   },
   {
-    timestamps: true
-  }
+    timestamps: true,
+  },
 );
 
 module.exports = mongoose.model("Event", eventSchema);
