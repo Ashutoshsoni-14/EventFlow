@@ -3,7 +3,6 @@ require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
-
 const { createProxyMiddleware } = require("http-proxy-middleware");
 
 const app = express();
@@ -18,58 +17,76 @@ app.get("/health", (req, res) => {
   });
 });
 
-// Auth Service
+const buildProxy = (pathPrefix, targetBaseUrl, serviceName) =>
+  createProxyMiddleware({
+    target: `${targetBaseUrl}${pathPrefix}`,
+    changeOrigin: true,
+    proxyTimeout: 15000,
+    timeout: 15000,
+    on: {
+      error: (err, req, res) => {
+        console.error(`Gateway proxy error (${serviceName}):`, err.message);
+        if (!res.headersSent) {
+          res.status(502).json({
+            message: `${serviceName} is temporarily unavailable`
+          });
+        }
+      }
+    }
+  });
+
 app.use(
   "/api/auth",
-  createProxyMiddleware({
-    target: `${process.env.AUTH_SERVICE_URL}/api/auth`,
-    changeOrigin: true
-  })
+  buildProxy(
+    "/api/auth",
+    process.env.AUTH_SERVICE_URL || "http://auth-service:5001",
+    "Auth service"
+  )
 );
 
-// Event Service
 app.use(
   "/api/events",
-  createProxyMiddleware({
-    target: `${process.env.EVENT_SERVICE_URL}/api/events`,
-    changeOrigin: true
-  })
+  buildProxy(
+    "/api/events",
+    process.env.EVENT_SERVICE_URL || "http://event-service:5002",
+    "Event service"
+  )
 );
 
-// Seat Service
 app.use(
   "/api/seats",
-  createProxyMiddleware({
-    target: `${process.env.SEAT_SERVICE_URL}/api/seats`,
-    changeOrigin: true
-  })
+  buildProxy(
+    "/api/seats",
+    process.env.SEAT_SERVICE_URL || "http://seat-service:5003",
+    "Seat service"
+  )
 );
 
-// Booking Service
 app.use(
   "/api/bookings",
-  createProxyMiddleware({
-    target: `${process.env.BOOKING_SERVICE_URL}/api/bookings`,
-    changeOrigin: true
-  })
+  buildProxy(
+    "/api/bookings",
+    process.env.BOOKING_SERVICE_URL || "http://booking-service:5004",
+    "Booking service"
+  )
 );
 
-// Payment service
 app.use(
   "/api/payments",
-  createProxyMiddleware({
-    target: `${process.env.PAYMENT_SERVICE_URL}/api/payments`,
-    changeOrigin: true
-  })
+  buildProxy(
+    "/api/payments",
+    process.env.PAYMENT_SERVICE_URL || "http://payment-service:5005",
+    "Payment service"
+  )
 );
 
-// Notification service 
 app.use(
   "/api/notifications",
-  createProxyMiddleware({
-    target: `${process.env.NOTIFICATION_SERVICE_URL}/api/notifications`,
-    changeOrigin: true
-  })
+  buildProxy(
+    "/api/notifications",
+    process.env.NOTIFICATION_SERVICE_URL || "http://notification-service:5006",
+    "Notification service"
+  )
 );
 
 const PORT = process.env.PORT || 5000;

@@ -12,7 +12,7 @@ services:
     volumes:
       - mongodb_data:/data/db
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test: [ "CMD", "mongosh", "--eval", "db.adminCommand('ping')" ]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -25,7 +25,7 @@ services:
     ports:
       - "6379:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -44,7 +44,7 @@ services:
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: [ "CMD", "rabbitmq-diagnostics", "-q", "ping" ]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -129,11 +129,14 @@ services:
       PORT: 5004
       MONGO_URI: mongodb://mongodb:27017/eventflow_booking
       JWT_SECRET: eventflow_secret
+      EVENT_SERVICE_URL: http://event-service:5002
       SEAT_SERVICE_URL: http://seat-service:5003
       RABBITMQ_URL: amqp://rabbitmq:5672
     depends_on:
       mongodb:
         condition: service_healthy
+      event-service:
+        condition: service_started
       seat-service:
         condition: service_started
       rabbitmq:
@@ -225,4 +228,4 @@ services:
 
 volumes:
   mongodb_data:
-  rabbitmq_data:
+  rabbitmq_data:

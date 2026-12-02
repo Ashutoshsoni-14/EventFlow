@@ -1,4 +1,18 @@
+const mongoose = require("mongoose");
 const Event = require("../models/event.model");
+
+const ALLOWED_UPDATE_FIELDS = [
+  "title",
+  "description",
+  "venue",
+  "city",
+  "date",
+  "startTime",
+  "totalSeats",
+  "ticketPrice",
+  "category",
+  "status",
+];
 
 const createEvent = async (req, res) => {
   try {
@@ -11,36 +25,44 @@ const createEvent = async (req, res) => {
       startTime,
       totalSeats,
       ticketPrice,
+      category,
     } = req.body;
 
+    const parsedSeats = Number(totalSeats);
+    const parsedPrice = Number(ticketPrice);
+    const parsedDate = date ? new Date(date) : null;
+
     if (
-      !title ||
-      !description ||
-      !venue ||
-      !city ||
+      !title?.trim() ||
+      !description?.trim() ||
+      !venue?.trim() ||
+      !city?.trim() ||
       !date ||
-      !startTime ||
-      !totalSeats ||
+      Number.isNaN(parsedDate.getTime()) ||
+      !startTime?.trim() ||
+      !Number.isInteger(parsedSeats) ||
+      parsedSeats < 1 ||
       ticketPrice === undefined ||
       ticketPrice === null ||
-      !Number.isFinite(Number(ticketPrice)) ||
-      Number(ticketPrice) < 0
+      !Number.isFinite(parsedPrice) ||
+      parsedPrice < 0
     ) {
       return res.status(400).json({
         message:
-          "All event fields are required and ticketPrice must be a non-negative number",
+          "All event fields are required, totalSeats must be a positive integer, date must be valid, and ticketPrice must be a non-negative number",
       });
     }
 
     const event = await Event.create({
-      title,
-      description,
-      venue,
-      city,
-      date,
-      startTime,
-      totalSeats,
-      ticketPrice,
+      title: title.trim(),
+      description: description.trim(),
+      venue: venue.trim(),
+      city: city.trim(),
+      date: parsedDate,
+      startTime: startTime.trim(),
+      totalSeats: parsedSeats,
+      ticketPrice: parsedPrice,
+      category: typeof category === "string" && category.trim() ? category.trim() : "General",
       createdBy: req.user.userId,
     });
 
@@ -49,6 +71,9 @@ const createEvent = async (req, res) => {
       event,
     });
   } catch (error) {
+    if (error.name === "ValidationError") {
+      return res.status(400).json({ message: error.message });
+    }
     console.error("Create event error:", error);
 
     res.status(500).json({
@@ -76,6 +101,12 @@ const getEvents = async (req, res) => {
 
 const getEventById = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({
+        message: "Invalid event ID",
+      });
+    }
+
     const event = await Event.findById(req.params.id);
 
     if (!event) {
@@ -88,6 +119,7 @@ const getEventById = async (req, res) => {
       event,
     });
   } catch (error) {
+    console.error("Get event by ID error:", error);
     res.status(500).json({
       message: "Internal server error",
     });
@@ -96,6 +128,12 @@ const getEventById = async (req, res) => {
 
 const updateEvent = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({
+        message: "Invalid event ID",
+      });
+    }
+
     const event = await Event.findById(req.params.id);
 
     if (!event) {
@@ -104,9 +142,40 @@ const updateEvent = async (req, res) => {
       });
     }
 
+    const updates = {};
+    for (const field of ALLOWED_UPDATE_FIELDS) {
+      if (req.body[field] !== undefined) {
+        updates[field] = req.body[field];
+      }
+    }
+
+    if (updates.totalSeats !== undefined) {
+      const parsedSeats = Number(updates.totalSeats);
+      if (!Number.isInteger(parsedSeats) || parsedSeats < 1) {
+        return res.status(400).json({ message: "totalSeats must be a positive integer" });
+      }
+      updates.totalSeats = parsedSeats;
+    }
+
+    if (updates.ticketPrice !== undefined) {
+      const parsedPrice = Number(updates.ticketPrice);
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        return res.status(400).json({ message: "ticketPrice must be a non-negative number" });
+      }
+      updates.ticketPrice = parsedPrice;
+    }
+
+    if (updates.date !== undefined) {
+      const parsedDate = new Date(updates.date);
+      if (Number.isNaN(parsedDate.getTime())) {
+        return res.status(400).json({ message: "Invalid event date" });
+      }
+      updates.date = parsedDate;
+    }
+
     const updatedEvent = await Event.findByIdAndUpdate(
       req.params.id,
-      req.body,
+      updates,
       {
         new: true,
         runValidators: true,
@@ -118,6 +187,9 @@ const updateEvent = async (req, res) => {
       event: updatedEvent,
     });
   } catch (error) {
+    if (error.name === "ValidationError") {
+      return res.status(400).json({ message: error.message });
+    }
     console.error("Update event error:", error);
 
     res.status(500).json({
@@ -128,6 +200,12 @@ const updateEvent = async (req, res) => {
 
 const deleteEvent = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({
+        message: "Invalid event ID",
+      });
+    }
+
     const event = await Event.findById(req.params.id);
 
     if (!event) {

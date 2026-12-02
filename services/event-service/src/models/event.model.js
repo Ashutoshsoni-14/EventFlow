@@ -45,6 +45,18 @@ const eventSchema = new mongoose.Schema(
       min: 0,
     },
 
+    category: {
+      type: String,
+      trim: true,
+      default: "General",
+    },
+
+    status: {
+      type: String,
+      enum: ["ACTIVE", "CANCELLED"],
+      default: "ACTIVE",
+    },
+
     createdBy: {
       type: String,
       required: true,

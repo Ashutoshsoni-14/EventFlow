@@ -33,7 +33,7 @@ export function AuthProvider({ children }) {
           'eventflow_user',
           JSON.stringify(currentUser)
         );
-      } catch (error) {
+      } catch {
         localStorage.removeItem('eventflow_token');
         localStorage.removeItem('eventflow_user');
         setUser(null);
@@ -95,6 +95,7 @@ export function AuthProvider({ children }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth() {
   const context = useContext(AuthContext);
 

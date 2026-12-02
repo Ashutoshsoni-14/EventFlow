@@ -1,42 +1,53 @@
+const mongoose = require("mongoose");
 const Payment = require("../models/payment.model");
 
 const processPayment = async (data) => {
-  const {
-    bookingId,
-    userId,
-    totalAmount
-  } = data;
+  const { bookingId, userId, totalAmount } = data;
 
-  console.log(
-    `Processing payment for booking ${bookingId}`
-  );
+  if (!bookingId || !userId || !Number.isFinite(Number(totalAmount)) || Number(totalAmount) < 0) {
+    throw new Error(`Invalid payment payload for booking ${bookingId}`);
+  }
 
-  // Simulate payment processing
-  const paymentSuccessful = Math.random() > 0.2;
+  // Idempotency guard: prevent duplicate payment processing on RabbitMQ redelivery
+  const existingPayment = await Payment.findOne({ bookingId: String(bookingId) });
+  if (existingPayment) {
+    console.log(`Payment already processed for booking ${bookingId}: ${existingPayment.status}`);
+    return existingPayment;
+  }
 
-  console.log(
-    `💰 Payment result: ${
-      paymentSuccessful ? "SUCCESS" : "FAILED"
-    }`
-  );
+  console.log(`Processing payment for booking ${bookingId}`);
 
-  const payment = await Payment.create({
-    bookingId,
-    userId,
-    amount: totalAmount,
-    status: paymentSuccessful
-      ? "SUCCESS"
-      : "FAILED",
-    transactionId: paymentSuccessful
-      ? `TXN-${Date.now()}`
-      : null
-  });
+  // Simulate payment processing (80% success rate by default)
+  const forcedResult = process.env.PAYMENT_FORCE_RESULT;
+  const paymentSuccessful =
+    forcedResult === "SUCCESS"
+      ? true
+      : forcedResult === "FAILED"
+        ? false
+        : Math.random() > 0.2;
 
-  console.log(
-    `✅ Payment saved: ${payment.status}`
-  );
+  console.log(`💰 Payment result: ${paymentSuccessful ? "SUCCESS" : "FAILED"}`);
 
-  return payment;
+  try {
+    const payment = await Payment.create({
+      bookingId: String(bookingId),
+      userId: String(userId),
+      amount: Number(totalAmount),
+      status: paymentSuccessful ? "SUCCESS" : "FAILED",
+      transactionId: paymentSuccessful
+        ? `TXN-${Date.now()}-${Math.floor(Math.random() * 10000)}`
+        : null
+    });
+
+    console.log(`✅ Payment saved: ${payment.status}`);
+    return payment;
+  } catch (error) {
+    if (error.code === 11000) {
+      const duplicate = await Payment.findOne({ bookingId: String(bookingId) });
+      if (duplicate) return duplicate;
+    }
+    throw error;
+  }
 };
 
 const getPayments = async (req, res) => {
@@ -54,7 +65,9 @@ const getPayments = async (req, res) => {
 
 const getMyPayments = async (req, res) => {
   try {
-    const payments = await Payment.find({ userId: req.user.userId }).sort({ createdAt: -1 });
+    const payments = await Payment.find({ userId: String(req.user.userId) }).sort({
+      createdAt: -1
+    });
     res.status(200).json({
       count: payments.length,
       payments
@@ -67,11 +80,15 @@ const getMyPayments = async (req, res) => {
 
 const getPaymentById = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid payment ID" });
+    }
+
     const payment = await Payment.findById(req.params.id);
     if (!payment) {
       return res.status(404).json({ message: "Payment not found" });
     }
-    if (payment.userId !== req.user.userId && req.user.role !== "ADMIN") {
+    if (payment.userId !== String(req.user.userId) && req.user.role !== "ADMIN") {
       return res.status(403).json({ message: "Access denied" });
     }
     res.status(200).json({ payment });
@@ -83,11 +100,15 @@ const getPaymentById = async (req, res) => {
 
 const getPaymentByBookingId = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.bookingId)) {
+      return res.status(400).json({ message: "Invalid booking ID" });
+    }
+
     const payment = await Payment.findOne({ bookingId: req.params.bookingId });
     if (!payment) {
       return res.status(404).json({ message: "Payment not found for this booking" });
     }
-    if (payment.userId !== req.user.userId && req.user.role !== "ADMIN") {
+    if (payment.userId !== String(req.user.userId) && req.user.role !== "ADMIN") {
       return res.status(403).json({ message: "Access denied" });
     }
     res.status(200).json({ payment });
@@ -103,4 +124,4 @@ module.exports = {
   getMyPayments,
   getPaymentById,
   getPaymentByBookingId
-};
+};

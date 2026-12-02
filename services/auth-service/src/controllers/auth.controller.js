@@ -2,14 +2,34 @@ const bcrypt = require("bcryptjs");
 const User = require("../models/user.model");
 const jwt = require("jsonwebtoken");
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 const register = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
+    const email =
+      typeof req.body.email === "string"
+        ? req.body.email.trim().toLowerCase()
+        : "";
+    const password =
+      typeof req.body.password === "string" ? req.body.password : "";
 
     // 1. Validate input
     if (!name || !email || !password) {
       return res.status(400).json({
         message: "Name, email and password are required"
+      });
+    }
+
+    if (!EMAIL_REGEX.test(email)) {
+      return res.status(400).json({
+        message: "Please provide a valid email address"
+      });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({
+        message: "Password must be at least 6 characters long"
       });
     }
 
@@ -25,12 +45,12 @@ const register = async (req, res) => {
     // 3. Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // 4. Create user
+    // 4. Create user (always force USER role on public registration)
     const user = await User.create({
       name,
       email,
       password: hashedPassword,
-      role: req.body.role || "USER"
+      role: "USER"
     });
 
     // 5. Send response
@@ -44,6 +64,12 @@ const register = async (req, res) => {
       }
     });
   } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "User already exists"
+      });
+    }
+
     console.error("Register error:", error);
 
     res.status(500).json({
@@ -54,7 +80,12 @@ const register = async (req, res) => {
 
 const login = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const email =
+      typeof req.body.email === "string"
+        ? req.body.email.trim().toLowerCase()
+        : "";
+    const password =
+      typeof req.body.password === "string" ? req.body.password : "";
 
     // 1. Validate input
     if (!email || !password) {

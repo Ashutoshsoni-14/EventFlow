@@ -6,6 +6,12 @@ const connectRabbitMQ = async (maxRetries = 10, delay = 3000) => {
   for (let i = 1; i <= maxRetries; i++) {
     try {
       const connection = await amqp.connect(process.env.RABBITMQ_URL);
+      connection.on("close", () => {
+        channel = null;
+      });
+      connection.on("error", () => {
+        channel = null;
+      });
       channel = await connection.createChannel();
 
       await channel.assertQueue("booking_created", { durable: true });
@@ -29,6 +35,9 @@ const connectRabbitMQ = async (maxRetries = 10, delay = 3000) => {
 };
 
 const publishMessage = async (queue, message) => {
+  if (!channel) {
+    throw new Error("RabbitMQ channel is not connected");
+  }
   channel.sendToQueue(
     queue,
     Buffer.from(JSON.stringify(message)),

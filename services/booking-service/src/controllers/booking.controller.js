@@ -1,71 +1,122 @@
-
 const Booking = require("../models/booking.model");
 const axios = require("axios");
 const mongoose = require("mongoose");
 
-const {
-  publishMessage
-} = require("../config/rabbitmq");
+const { publishMessage } = require("../config/rabbitmq");
+
+const EVENT_SERVICE_URL =
+  process.env.EVENT_SERVICE_URL || "http://event-service:5002";
+const SEAT_SERVICE_URL =
+  process.env.SEAT_SERVICE_URL || "http://seat-service:5003";
 
 const createBooking = async (req, res) => {
   try {
-    const {
-      eventId,
-      seatIds,
-      totalAmount
-    } = req.body;
+    const { eventId, seatIds, totalAmount } = req.body;
 
     if (
       !eventId ||
+      !mongoose.Types.ObjectId.isValid(eventId) ||
       !Array.isArray(seatIds) ||
-      seatIds.length === 0 ||
-      totalAmount === undefined
+      seatIds.length === 0
     ) {
       return res.status(400).json({
-        message: "eventId, seatIds and totalAmount are required"
+        message: "Valid eventId and a non-empty seatIds array are required"
       });
     }
 
-    // Verify seat locks
+    const uniqueSeatIds = [...new Set(seatIds.map(String))];
+    if (uniqueSeatIds.some((id) => !mongoose.Types.ObjectId.isValid(id))) {
+      return res.status(400).json({
+        message: "One or more seatIds are invalid"
+      });
+    }
+
+    // 1. Fetch authoritative event pricing & status from event-service
+    let event;
+    try {
+      const eventResponse = await axios.get(
+        `${EVENT_SERVICE_URL}/api/events/${eventId}`,
+        { timeout: 5000 }
+      );
+      event = eventResponse.data?.event || eventResponse.data;
+    } catch (error) {
+      return res.status(error.response?.status || 502).json({
+        message:
+          error.response?.data?.message || "Unable to verify event details"
+      });
+    }
+
+    if (!event) {
+      return res.status(404).json({ message: "Event not found" });
+    }
+
+    if (event.status === "CANCELLED") {
+      return res.status(400).json({
+        message: "Cannot book seats for a cancelled event"
+      });
+    }
+
+    const serverTotalAmount =
+      Math.round(Number(event.ticketPrice) * uniqueSeatIds.length * 100) / 100;
+
+    if (
+      totalAmount !== undefined &&
+      totalAmount !== null &&
+      (!Number.isFinite(Number(totalAmount)) ||
+        Math.abs(Number(totalAmount) - serverTotalAmount) > 0.01)
+    ) {
+      return res.status(400).json({
+        message: "Booking amount mismatch"
+      });
+    }
+
+    // 2. Verify seat locks & ownership & event association
     try {
       await axios.post(
-        `${process.env.SEAT_SERVICE_URL}/api/seats/verify`,
-        { seatIds },
+        `${SEAT_SERVICE_URL}/api/seats/verify`,
+        { seatIds: uniqueSeatIds, eventId },
         {
           headers: {
             Authorization: req.headers.authorization
-          }
+          },
+          timeout: 5000
         }
       );
     } catch (error) {
-      return res.status(error.response?.status || 500).json({
-        message:
-          error.response?.data?.message ||
-          "Seat verification failed"
+      return res.status(error.response?.status || 502).json({
+        message: error.response?.data?.message || "Seat verification failed"
       });
     }
 
+    // 3. Create booking with server-computed totalAmount
     const booking = await Booking.create({
-      userId: req.user.userId,
-      eventId,
-      seatIds,
-      totalAmount,
+      userId: String(req.user.userId),
+      eventId: String(eventId),
+      seatIds: uniqueSeatIds,
+      totalAmount: serverTotalAmount,
       status: "PENDING"
     });
 
-    await publishMessage("booking_created", {
-      bookingId: booking._id.toString(),
-      userId: req.user.userId,
-      eventId,
-      seatIds,
-      totalAmount
-    });
+    try {
+      await publishMessage("booking_created", {
+        bookingId: booking._id.toString(),
+        userId: String(req.user.userId),
+        eventId: String(eventId),
+        seatIds: uniqueSeatIds,
+        totalAmount: serverTotalAmount
+      });
+    } catch (mqError) {
+      booking.status = "CANCELLED";
+      await booking.save().catch(() => {});
+      return res.status(503).json({
+        message: "Payment queue temporarily unavailable. Please try again."
+      });
+    }
 
     res.status(201).json({
       message: "Booking created successfully",
       booking
     });
-
   } catch (error) {
     console.error("Create booking error:", error);
 
@@ -78,14 +129,13 @@ const createBooking = async (req, res) => {
 const getMyBookings = async (req, res) => {
   try {
     const bookings = await Booking.find({
-      userId: req.user.userId
+      userId: String(req.user.userId)
     }).sort({ createdAt: -1 });
 
     res.status(200).json({
       count: bookings.length,
       bookings
     });
-
   } catch (error) {
     console.error("Get bookings error:", error);
 
@@ -97,6 +147,12 @@ const getMyBookings = async (req, res) => {
 
 const getBookingById = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({
+        message: "Invalid booking ID"
+      });
+    }
+
     const booking = await Booking.findById(req.params.id);
 
     if (!booking) {
@@ -105,14 +161,16 @@ const getBookingById = async (req, res) => {
       });
     }
 
-    if (booking.userId !== req.user.userId) {
+    if (
+      booking.userId !== String(req.user.userId) &&
+      req.user.role !== "ADMIN"
+    ) {
       return res.status(403).json({
         message: "Access denied"
       });
     }
 
     res.status(200).json({ booking });
-
   } catch (error) {
     console.error("Get booking error:", error);
 
@@ -125,7 +183,7 @@ const getBookingById = async (req, res) => {
 // Verify QR ticket (Admin only)
 const verifyTicket = async (req, res) => {
   try {
-    const { bookingId } = req.body;
+    const { bookingId, eventId } = req.body;
 
     if (!bookingId || !mongoose.Types.ObjectId.isValid(bookingId)) {
       return res.status(400).json({
@@ -134,14 +192,20 @@ const verifyTicket = async (req, res) => {
       });
     }
 
+    const filter = {
+      _id: bookingId,
+      status: "CONFIRMED",
+      ticketUsed: { $ne: true }
+    };
+
+    if (eventId) {
+      filter.eventId = String(eventId);
+    }
+
     // Atomically mark the ticket as used.
     // Only one simultaneous scan can succeed.
     const booking = await Booking.findOneAndUpdate(
-      {
-        _id: bookingId,
-        status: "CONFIRMED",
-        ticketUsed: { $ne: true }
-      },
+      filter,
       {
         $set: {
           ticketUsed: true,
@@ -177,6 +241,13 @@ const verifyTicket = async (req, res) => {
       });
     }
 
+    if (eventId && existingBooking.eventId !== String(eventId)) {
+      return res.status(400).json({
+        valid: false,
+        message: "Ticket does not belong to the selected event."
+      });
+    }
+
     if (existingBooking.status !== "CONFIRMED") {
       return res.status(400).json({
         valid: false,
@@ -197,7 +268,6 @@ const verifyTicket = async (req, res) => {
       valid: false,
       message: "Ticket verification failed."
     });
-
   } catch (error) {
     console.error("Verify ticket error:", error);
 
@@ -209,17 +279,28 @@ const verifyTicket = async (req, res) => {
 };
 
 const handlePaymentSuccess = async (data) => {
-  const booking = await Booking.findById(data.bookingId);
-
-  if (!booking) {
-    console.log("Booking not found");
+  if (!data?.bookingId || !mongoose.Types.ObjectId.isValid(data.bookingId)) {
     return;
   }
 
-  booking.status = "CONFIRMED";
-  booking.paymentId = data.paymentId;
+  // Atomic transition PENDING -> CONFIRMED prevents duplicate/out-of-order updates
+  const booking = await Booking.findOneAndUpdate(
+    { _id: data.bookingId, status: "PENDING" },
+    {
+      $set: {
+        status: "CONFIRMED",
+        paymentId: data.paymentId
+      }
+    },
+    { new: true }
+  );
 
-  await booking.save();
+  if (!booking) {
+    console.log(
+      `Booking ${data.bookingId} not found or already processed; skipping confirmation`
+    );
+    return;
+  }
 
   await publishMessage("seat_booking_confirmed", {
     bookingId: booking._id.toString(),
@@ -234,20 +315,31 @@ const handlePaymentSuccess = async (data) => {
   });
 
   console.log(`Booking ${booking._id} confirmed`);
-  console.log("booking_confirmed event published");
 };
 
 const handlePaymentFailure = async (data) => {
-  const booking = await Booking.findById(data.bookingId);
-
-  if (!booking) {
-    console.log("Booking not found");
+  if (!data?.bookingId || !mongoose.Types.ObjectId.isValid(data.bookingId)) {
     return;
   }
 
-  booking.status = "PAYMENT_FAILED";
+  // Atomic transition PENDING -> PAYMENT_FAILED prevents duplicate/out-of-order updates
+  const booking = await Booking.findOneAndUpdate(
+    { _id: data.bookingId, status: "PENDING" },
+    {
+      $set: {
+        status: "PAYMENT_FAILED",
+        paymentId: data.paymentId || null
+      }
+    },
+    { new: true }
+  );
 
-  await booking.save();
+  if (!booking) {
+    console.log(
+      `Booking ${data.bookingId} not found or already processed; skipping failure`
+    );
+    return;
+  }
 
   await publishMessage("seat_booking_cancelled", {
     bookingId: booking._id.toString(),
@@ -262,7 +354,6 @@ const handlePaymentFailure = async (data) => {
   });
 
   console.log(`Payment failed for booking ${booking._id}`);
-  console.log("booking_cancelled event published");
 };
 
 module.exports = {

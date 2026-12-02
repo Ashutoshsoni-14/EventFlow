@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
@@ -8,9 +7,6 @@ import {
   ArrowRight,
   Loader2,
   Ticket,
-  MapPin,
-  CalendarDays,
-  Armchair,
   Download,
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
@@ -22,6 +18,8 @@ export default function BookingResult() {
 
   const [booking, setBooking] = useState(null);
   const [event, setEvent] = useState(null);
+  const [seatLabelMap, setSeatLabelMap] = useState({});
+  const [qrPreview, setQrPreview] = useState('');
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
@@ -33,7 +31,6 @@ export default function BookingResult() {
     const fetchBooking = async () => {
       try {
         const response = await api.get(`/bookings/${bookingId}`);
-
         if (cancelled) return;
 
         const currentBooking = response.data.booking;
@@ -41,13 +38,12 @@ export default function BookingResult() {
         setLoading(false);
 
         if (currentBooking.status === 'PENDING') {
-          timeoutId = setTimeout(fetchBooking, 2000);
+          timeoutId = setTimeout(fetchBooking, 1800);
         }
       } catch (err) {
         if (!cancelled) {
           setError(
-            err.response?.data?.message ||
-            'Unable to fetch booking details.'
+            err.response?.data?.message || 'Unable to fetch booking details.'
           );
           setLoading(false);
         }
@@ -67,18 +63,48 @@ export default function BookingResult() {
 
     let cancelled = false;
 
-    api.get(`/events/${booking.eventId}`)
-      .then(response => {
-        if (!cancelled) {
-          setEvent(response.data.event);
-        }
-      })
-      .catch(() => {});
+    Promise.all([
+      api.get(`/events/${booking.eventId}`).catch(() => null),
+      api.get(`/seats/event/${booking.eventId}`).catch(() => null),
+    ]).then(([eventRes, seatRes]) => {
+      if (cancelled) return;
+      if (eventRes?.data?.event) {
+        setEvent(eventRes.data.event);
+      }
+      if (seatRes?.data?.seats) {
+        const map = {};
+        seatRes.data.seats.forEach((s) => {
+          map[s._id] = s.seatNumber;
+        });
+        setSeatLabelMap(map);
+      }
+    });
 
     return () => {
       cancelled = true;
     };
   }, [booking?.eventId]);
+
+  useEffect(() => {
+    if (!booking || booking.status !== 'CONFIRMED') return;
+
+    const qrData = JSON.stringify({
+      bookingId: booking._id,
+      eventId: booking.eventId,
+    });
+
+    QRCode.toDataURL(qrData, {
+      width: 260,
+      margin: 2,
+      errorCorrectionLevel: 'H',
+    })
+      .then((url) => setQrPreview(url))
+      .catch(() => {});
+  }, [booking]);
+
+  const readableSeats = (booking?.seatIds || []).map(
+    (id) => seatLabelMap[id] || id
+  );
 
   const downloadTicket = async () => {
     if (!booking || booking.status !== 'CONFIRMED') return;
@@ -86,21 +112,21 @@ export default function BookingResult() {
     try {
       setDownloading(true);
 
-      // QR code contains the unique booking ID
       const qrData = JSON.stringify({
         bookingId: booking._id,
         eventId: booking.eventId,
       });
 
-      const qrImage = await QRCode.toDataURL(qrData, {
-        width: 300,
-        margin: 2,
-        errorCorrectionLevel: 'H',
-      });
+      const qrImage =
+        qrPreview ||
+        (await QRCode.toDataURL(qrData, {
+          width: 300,
+          margin: 2,
+          errorCorrectionLevel: 'H',
+        }));
 
       const pdf = new jsPDF();
 
-      // Header
       pdf.setFillColor(25, 20, 50);
       pdf.rect(0, 0, 210, 38, 'F');
 
@@ -111,15 +137,13 @@ export default function BookingResult() {
 
       pdf.setFontSize(10);
       pdf.setFont('helvetica', 'normal');
-      pdf.text('YOUR EVENT TICKET', 20, 29);
+      pdf.text('OFFICIAL EVENT E-TICKET', 20, 29);
 
-      // Confirmation
       pdf.setTextColor(20, 150, 90);
       pdf.setFontSize(15);
       pdf.setFont('helvetica', 'bold');
       pdf.text('BOOKING CONFIRMED', 20, 55);
 
-      // Event details
       pdf.setTextColor(35, 35, 45);
       pdf.setFontSize(19);
       pdf.text(event?.title || 'Event', 20, 70);
@@ -137,7 +161,6 @@ export default function BookingResult() {
       pdf.text(`Date: ${eventDate}`, 20, 93);
       pdf.text(`Time: ${event?.startTime || 'Unavailable'}`, 20, 103);
 
-      // Booking information
       pdf.setDrawColor(220, 220, 230);
       pdf.line(20, 113, 190, 113);
 
@@ -146,39 +169,32 @@ export default function BookingResult() {
 
       pdf.setFont('helvetica', 'normal');
       pdf.text(`Booking ID: ${booking._id}`, 20, 137);
-      pdf.text(`Seats: ${(booking.seatIds || []).join(', ')}`, 20, 147);
+      pdf.text(`Seats: ${readableSeats.join(', ')}`, 20, 147);
       pdf.text(
         `Total Amount: Rs. ${Number(booking.totalAmount).toLocaleString('en-IN')}`,
         20,
         157
       );
-
       pdf.text(`Status: ${booking.status}`, 20, 167);
 
-      // QR Code
       pdf.addImage(qrImage, 'PNG', 137, 180, 45, 45);
 
       pdf.setFontSize(9);
-      pdf.text('Scan QR code for ticket verification', 105, 233, {
-        maxWidth: 90,
+      pdf.text('Scan QR code at the venue gate for entry verification', 105, 233, {
+        maxWidth: 95,
         align: 'center',
       });
 
-      // Footer
       pdf.setDrawColor(220, 220, 230);
       pdf.line(20, 245, 190, 245);
 
       pdf.setFontSize(9);
       pdf.setTextColor(110, 110, 120);
-      pdf.text(
-        'Thank you for booking with EventFlow!',
-        105,
-        257,
-        { align: 'center' }
-      );
+      pdf.text('Thank you for booking with EventFlow!', 105, 257, {
+        align: 'center',
+      });
 
       pdf.save(`EventFlow-Ticket-${booking._id}.pdf`);
-
     } catch (err) {
       console.error('Ticket generation error:', err);
       setError('Unable to generate ticket. Please try again.');
@@ -190,7 +206,7 @@ export default function BookingResult() {
   if (loading) {
     return (
       <div className="flex min-h-[70vh] items-center justify-center text-slate-300">
-        <Loader2 className="mr-3 animate-spin" />
+        <Loader2 className="mr-3 animate-spin text-violet-400" />
         Loading booking status...
       </div>
     );
@@ -203,8 +219,11 @@ export default function BookingResult() {
         <h1 className="mt-5 text-2xl font-bold text-white">
           Unable to load booking
         </h1>
-        <p className="mt-3 text-slate-400">{error}</p>
-        <Link to="/my-bookings" className="mt-6 inline-block rounded-xl bg-violet-600 px-5 py-3 text-white">
+        <p className="mt-3 text-sm text-slate-400">{error}</p>
+        <Link
+          to="/my-bookings"
+          className="mt-6 inline-block rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white"
+        >
           My Bookings
         </Link>
       </section>
@@ -216,43 +235,55 @@ export default function BookingResult() {
   const pending = booking?.status === 'PENDING';
 
   return (
-    <section className="mx-auto min-h-[70vh] max-w-2xl px-5 py-16">
-      <div className="rounded-2xl border border-white/10 bg-white/3 p-8 text-center">
-
+    <section className="mx-auto min-h-[75vh] max-w-2xl px-5 py-12">
+      <div className="rounded-3xl border border-white/10 bg-[#0d1220] p-6 text-center sm:p-8">
         {confirmed ? (
-          <CheckCircle2 size={55} className="mx-auto text-emerald-400" />
+          <CheckCircle2 size={54} className="mx-auto text-emerald-400" />
         ) : failed ? (
-          <XCircle size={55} className="mx-auto text-red-400" />
+          <XCircle size={54} className="mx-auto text-red-400" />
         ) : (
-          <Clock3 size={55} className="mx-auto text-amber-400" />
+          <Clock3 size={54} className="mx-auto text-amber-400" />
         )}
 
-        <h1 className="mt-5 text-3xl font-bold text-white">
+        <h1 className="mt-4 text-3xl font-bold text-white">
           {confirmed
             ? 'Booking Confirmed!'
             : failed
               ? 'Payment Failed'
-              : 'Payment Processing'}
+              : 'Processing Payment'}
         </h1>
 
-        <p className="mt-3 text-slate-400">
+        <p className="mt-2 text-sm text-slate-400">
           {confirmed
-            ? 'Your tickets have been successfully booked.'
+            ? 'Your seats are locked in and your QR pass is ready.'
             : failed
-              ? 'Your payment could not be completed.'
-              : 'Your booking is being processed.'}
+              ? 'Payment could not be completed. Any locked seats have been released.'
+              : 'Confirming your payment with the payment service...'}
         </p>
 
-        <div className="mt-8 rounded-xl border border-white/10 p-5 text-left">
-          <h2 className="mb-5 font-semibold text-white">
+        {/* Live QR Pass Preview */}
+        {confirmed && qrPreview && (
+          <div className="mx-auto mt-6 inline-flex flex-col items-center rounded-2xl border border-emerald-500/20 bg-white p-4 shadow-xl">
+            <img
+              src={qrPreview}
+              alt="Booking QR Ticket"
+              className="h-40 w-40 rounded-lg"
+            />
+            <span className="mt-2 text-[11px] font-semibold tracking-wider text-slate-700">
+              SCAN AT VENUE GATE
+            </span>
+          </div>
+        )}
+
+        <div className="mt-7 rounded-2xl border border-white/10 bg-[#080b14] p-5 text-left">
+          <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-slate-400">
             Booking Details
           </h2>
 
-          <div className="space-y-4 text-sm">
-
+          <div className="space-y-3 text-sm">
             <div className="flex justify-between gap-4">
               <span className="text-slate-400">Event</span>
-              <span className="text-right text-white">
+              <span className="text-right font-medium text-white">
                 {event?.title || 'Event'}
               </span>
             </div>
@@ -260,7 +291,8 @@ export default function BookingResult() {
             <div className="flex justify-between gap-4">
               <span className="text-slate-400">Venue</span>
               <span className="text-right text-white">
-                {event?.venue || 'Unavailable'}
+                {[event?.venue, event?.city].filter(Boolean).join(', ') ||
+                  'Unavailable'}
               </span>
             </div>
 
@@ -275,28 +307,36 @@ export default function BookingResult() {
 
             <div className="flex justify-between gap-4">
               <span className="text-slate-400">Seats</span>
-              <span className="text-right text-white">
-                {booking.seatIds?.length || 0}
+              <span className="text-right font-semibold text-violet-300">
+                {readableSeats.join(', ') || booking.seatIds?.length || 0}
               </span>
             </div>
 
             <div className="flex justify-between gap-4">
               <span className="text-slate-400">Total Amount</span>
-              <span className="text-right text-white">
+              <span className="text-right font-semibold text-white">
                 ₹{Number(booking.totalAmount).toLocaleString('en-IN')}
               </span>
             </div>
 
             <div className="flex justify-between gap-4">
               <span className="text-slate-400">Status</span>
-              <span className={confirmed ? 'text-emerald-400' : failed ? 'text-red-400' : 'text-amber-400'}>
+              <span
+                className={`font-semibold ${
+                  confirmed
+                    ? 'text-emerald-400'
+                    : failed
+                      ? 'text-red-400'
+                      : 'text-amber-400'
+                }`}
+              >
                 {booking.status}
               </span>
             </div>
 
             <div className="flex justify-between gap-4">
               <span className="text-slate-400">Booking ID</span>
-              <span className="break-all text-right text-white">
+              <span className="break-all text-right font-mono text-xs text-slate-300">
                 {booking._id}
               </span>
             </div>
@@ -310,24 +350,22 @@ export default function BookingResult() {
           </p>
         )}
 
-        {error && (
-          <p className="mt-4 text-sm text-red-400">{error}</p>
-        )}
+        {error && <p className="mt-4 text-sm text-red-400">{error}</p>}
 
         {confirmed && (
           <button
             onClick={downloadTicket}
             disabled={downloading}
-            className="mt-7 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 p-3 font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+            className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3.5 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
           >
             {downloading ? (
               <>
                 <Loader2 size={18} className="animate-spin" />
-                Generating Ticket...
+                Generating PDF Ticket...
               </>
             ) : (
               <>
-                <Download size={19} />
+                <Download size={18} />
                 Download PDF Ticket
               </>
             )}
@@ -337,18 +375,18 @@ export default function BookingResult() {
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:justify-center">
           <Link
             to="/my-bookings"
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-3 font-semibold text-white hover:bg-violet-500"
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-500"
           >
-            <Ticket size={18} />
+            <Ticket size={17} />
             My Bookings
-            <ArrowRight size={17} />
+            <ArrowRight size={16} />
           </Link>
 
           <Link
-            to="/events"
-            className="rounded-xl border border-white/10 px-5 py-3 text-slate-300 hover:bg-white/5"
+            to={failed && booking?.eventId ? `/seats/${booking.eventId}` : '/events'}
+            className="rounded-xl border border-white/10 px-5 py-3 text-sm font-medium text-slate-300 hover:bg-white/5"
           >
-            Explore Events
+            {failed && booking?.eventId ? 'Try Selecting Seats Again' : 'Explore Events'}
           </Link>
         </div>
       </div>

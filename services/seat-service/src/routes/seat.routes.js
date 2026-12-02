@@ -8,7 +8,7 @@ const {
   verifySeats
 } = require("../controllers/seat.controller");
 
-const protect = require("../middleware/auth.middleware");
+const { protect, adminOnly } = require("../middleware/auth.middleware");
 
 const router = express.Router();
 
@@ -40,7 +40,7 @@ const router = express.Router();
  *       400:
  *         description: Missing fields
  */
-router.post("/", protect, createSeats);
+router.post("/", protect, adminOnly, createSeats);
 
 /**
  * @swagger
